@@ -3,6 +3,12 @@
 set -e
 cd "$(dirname "$0")"
 if [ -n "$JAVA_HOME" ]; then java="$JAVA_HOME/bin/java"; else java=java; fi
+version=$("$java" --version 2>/dev/null | sed -n '1s/^[^0-9]*\([0-9]*\).*/\1/p')
+if [ "${version:-0}" -lt 21 ] || ! command -v "${java}c" >/dev/null; then
+    echo "error: one-credit needs a JDK, version 21 or later, and \"$java\" is not one." >&2
+    echo "Install one, for example from https://adoptium.net, and set JAVA_HOME to its folder." >&2
+    exit 1
+fi
 if [ ! -d target/lib ] || [ -n "$(find src/main pom.xml -newer target/lib -print -quit)" ]; then
     echo "building..." >&2
     ./mvnw -q -B -ntp process-classes >&2

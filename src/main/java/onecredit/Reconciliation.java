@@ -7,8 +7,13 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Checks the books against themselves, in one consistent snapshot. */
-record Reconciliation(List<String> problems, long journals, long heldRefunds, long conflicts) {
+/**
+ * Checks the books against themselves, in one consistent snapshot.
+ *
+ * @param rejectedAfterHold refunds whose sender was told "held" and that turned out too large for their payment
+ */
+record Reconciliation(
+        List<String> problems, long journals, long heldRefunds, long rejectedAfterHold, long conflicts) {
     private static final List<String> CHECKS = List.of(
             """
             SELECT 'journal ' || journal || ' adds up to ' || sum(amount) FROM posting
@@ -36,6 +41,12 @@ record Reconciliation(List<String> problems, long journals, long heldRefunds, lo
             WHERE known.id IS NULL OR posted.id IS NULL
             """);
 
+    /** The stored answer still says "held", because answers never change. The text is {@link Notification#content}. */
+    private static final String REJECTED_AFTER_HOLD = """
+            refund r JOIN notification n ON n.content = 'refund ' || r.id || ' for ' || r.payment || ' of ' || r.amount
+            WHERE r.state = 'rejected' AND n.status = 'held'
+            """;
+
     static Reconciliation of(Database db) throws SQLException {
         return db.transaction(c -> {
             c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
@@ -50,6 +61,7 @@ record Reconciliation(List<String> problems, long journals, long heldRefunds, lo
                         List.copyOf(problems),
                         count(s, "journal"),
                         count(s, "refund WHERE state = 'held'"),
+                        count(s, REJECTED_AFTER_HOLD),
                         count(s, "conflict"));
             }
         });

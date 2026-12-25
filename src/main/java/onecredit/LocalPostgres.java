@@ -1,7 +1,12 @@
 package onecredit;
 
+import static java.lang.ProcessBuilder.Redirect.DISCARD;
+import static java.nio.file.StandardOpenOption.CREATE;
+import static java.nio.file.StandardOpenOption.WRITE;
+
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -48,7 +53,37 @@ final class LocalPostgres implements AutoCloseable {
                 .setServerConfig("full_page_writes", "on")
                 .setServerConfig("listen_addresses", "127.0.0.1");
         settings.forEach(builder::setServerConfig);
+        stopLeftover(folder);
         return new LocalPostgres(builder.start(), folder);
+    }
+
+    /**
+     * Stops a server that outlived its service, for example after {@code kill -9}. The library locks
+     * the folder while a service is using it, so getting that lock means that nobody is. The process
+     * must also really be a PostgreSQL on this folder, because an old process ID can be reused.
+     */
+    private static void stopLeftover(Path folder) throws IOException {
+        Path pidFile = folder.resolve("postmaster.pid");
+        if (!Files.exists(pidFile)) return;
+        try (var file = FileChannel.open(folder.resolve("epg-lock"), CREATE, WRITE); var lock = file.tryLock()) {
+            if (lock == null) return; // In use. The library refuses to start.
+            long pid = Long.parseLong(Files.readAllLines(pidFile).get(0).strip());
+            var process = ProcessHandle.of(pid).map(ProcessHandle::info);
+            Path program = process.flatMap(ProcessHandle.Info::command).map(Path::of).orElse(null);
+            if (program == null) return; // Gone, or it belongs to another user. PostgreSQL starts anyway.
+            List<String> arguments = List.of(process.flatMap(ProcessHandle.Info::arguments).orElse(new String[0]));
+            if (!program.endsWith("postgres") || !arguments.contains(folder.toString())) {
+                throw new IOException(pidFile + " names process " + pid + ", which does not look like a PostgreSQL"
+                        + " on this folder. If it is not one, delete that file and run this again");
+            }
+            Process stop = new ProcessBuilder(program.resolveSibling("pg_ctl").toString(),
+                    "stop", "-D", folder.toString(), "-m", "fast", "-w")
+                    .redirectErrorStream(true).redirectOutput(DISCARD).start();
+            if (stop.onExit().join().exitValue() != 0) {
+                throw new IOException("a PostgreSQL left over from an earlier run did not stop."
+                        + " Stop process " + pid + " and run this again");
+            }
+        }
     }
 
     /** Creates the database if it does not exist yet and returns its address. */

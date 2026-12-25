@@ -59,15 +59,21 @@ CREATE TABLE posting (
 CREATE INDEX posting_account ON posting (account);
 
 CREATE FUNCTION journal_balances() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    checked bigint;
 BEGIN
-    IF (SELECT coalesce(sum(amount), 1) FROM posting WHERE journal = NEW.id) <> 0 THEN
-        RAISE EXCEPTION 'journal % does not add up to zero', NEW.id USING ERRCODE = 'check_violation';
+    IF TG_TABLE_NAME = 'journal' THEN checked := NEW.id; ELSE checked := NEW.journal; END IF;
+    IF (SELECT coalesce(sum(amount), 1) FROM posting WHERE journal = checked) <> 0 THEN
+        RAISE EXCEPTION 'journal % does not add up to zero', checked USING ERRCODE = 'check_violation';
     END IF;
     RETURN NULL;
 END $$;
 
 -- Deferred, because the postings are written after the journal in the same transaction.
+-- The first trigger catches a journal without postings, the second a posting added later.
 CREATE CONSTRAINT TRIGGER journal_balances AFTER INSERT ON journal
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION journal_balances();
+CREATE CONSTRAINT TRIGGER posting_balances AFTER INSERT ON posting
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION journal_balances();
 
 CREATE FUNCTION history_is_final() RETURNS trigger LANGUAGE plpgsql AS $$

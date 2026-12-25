@@ -19,7 +19,7 @@ Each takes under a minute. The workload is identical on every run. Timings, and 
 
 **Baseline.** `CheckThenActLedger` looks up the key, credits, then saves the key, in three transactions. It takes payments only, so that duplicates are the only thing being compared.
 
-**Setup.** MacBook Air (M3, 8 cores, 16 GB), Java 21, PostgreSQL 18 with `fsync`, `synchronous_commit` and `full_page_writes` on, 16 connections. A warm-up run comes first. Sender, service and database share the machine, so these are not capacity figures.
+**Setup.** MacBook Air (M3, 8 cores, 16 GB), Java 21, PostgreSQL 18 with `fsync`, `synchronous_commit` and `full_page_writes` on, 16 connections. A warm-up run comes first. Sender, service and database share the machine, so these are not capacity figures. They were measured before the trigger on `posting` was added. In a separate run of single inserts it added about 10 µs per journal.
 
 ## Default flushing, 10,000 payments
 

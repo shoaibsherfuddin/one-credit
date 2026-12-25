@@ -57,6 +57,20 @@ class ServiceTest {
     }
 
     @Test
+    void aHeldRefundThatIsRejectedLaterShowsUpInReconciliation() throws Exception {
+        String refund = "{\"type\":\"refund\",\"refund\":\"r9\",\"payment\":\"p9\",\"cents\":500}";
+        String held = "{\"status\":\"held\",\"detail\":\"waiting for payment p9\",\"replayed\":";
+        assertEquals(held + "false}", post("r9", refund).body());
+        assertTrue(get("/reconciliation").body().contains("\"heldRefunds\":1,\"rejectedAfterHold\":0"));
+        post("p9", "{\"type\":\"payment\",\"payment\":\"p9\",\"account\":\"cafe\",\"cents\":100}");
+        // Rejected at once, so its sender knows and it is not counted.
+        assertTrue(post("r10", refund.replace("r9", "r10")).body().contains("\"status\":\"rejected\""));
+        assertEquals(held + "true}", post("r9", refund).body(), "a stored answer never changes");
+        String books = get("/reconciliation").body();
+        assertTrue(books.contains("\"heldRefunds\":0,\"rejectedAfterHold\":1"), books);
+    }
+
+    @Test
     void unusableRequestsAreRefusedWithAReason() throws Exception {
         assertEquals(400, post(null, PAYMENT).statusCode());
         assertEquals(400, post("bad key!", PAYMENT).statusCode());

@@ -39,8 +39,10 @@ $ send evt-8 '{"type":"payment","payment":"pay-7","account":"cafe","cents":9000}
 $ curl localhost:8903/accounts/cafe
 {"account":"cafe","cents":800}
 $ curl localhost:8903/reconciliation
-{"problems":[],"journals":2,"heldRefunds":0,"conflicts":1}
+{"problems":[],"journals":2,"heldRefunds":0,"rejectedAfterHold":0,"conflicts":1}
 ```
+
+The data stays in `.data/ledger`. If the service is stopped with `kill -9`, its PostgreSQL keeps running, and the next `serve` shuts that one down before it starts its own. While a service is running, a second `serve` is refused.
 
 All payments, shops and amounts are fictional. Nothing here connects to a real provider.
 
@@ -95,8 +97,10 @@ sequenceDiagram
 Inside PostgreSQL, even if the Java code had a bug:
 
 - One payment or refund ID can be posted once (`UNIQUE (kind, source)`).
-- Every journal's postings add up to zero, checked at commit.
-- Journals and postings cannot be updated, deleted or truncated without first removing a trigger.
+- Every journal's postings add up to zero, checked at commit, also when a posting is added to an old journal.
+- Journals and postings cannot be updated, deleted or truncated.
+
+The last two are triggers. A superuser can switch triggers off, and this service connects as one, so they stop mistakes and not an intruder.
 
 By the transaction in `PostgresLedger`:
 
@@ -117,6 +121,8 @@ Not guaranteed:
 - Keys are kept forever. A real system would expire them, and would have to decide what a very late duplicate means.
 - Payments to one account wait for each other, because they update one balance. With full flushes that limits a single account to about 400 a second.
 - A held refund waits indefinitely. Reconciliation counts them but nothing chases them.
+- If the payment turns out to be too small for a held refund, the refund is rejected, but its sender is not told: a stored answer never changes, so it stays `held`. Reconciliation counts these as `rejectedAfterHold`.
+- A data folder keeps the database rules it was created with. There are no migrations.
 - There is no authentication or signature check, so it must not be exposed to a network.
 
 ## Tests
@@ -125,4 +131,4 @@ Not guaranteed:
 $ ./mvnw test
 ```
 
-61 tests against the real database, including 24 simultaneous copies of one payment, refunds racing their payments, two service crashes, and PostgreSQL itself being killed and restarted. [A failure worth walking through](docs/failure-walkthrough.md) · [60-second demo script](docs/demo-script.md) · MIT license.
+69 tests against the real database, including 24 simultaneous copies of one payment, refunds racing their payments, two service crashes, a restart after `kill -9`, and PostgreSQL itself being killed and restarted. [A failure worth walking through](docs/failure-walkthrough.md) · [60-second demo script](docs/demo-script.md) · MIT license.

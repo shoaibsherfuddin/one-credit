@@ -48,6 +48,11 @@ class DatabaseRulesTest {
         "INSERT INTO journal (kind, source) VALUES ('payment', 'no postings')",
         "WITH j AS (INSERT INTO journal (kind, source) VALUES ('payment', 'x') RETURNING id)"
                 + " INSERT INTO posting SELECT id, 'shop', 100 FROM j",
+        "INSERT INTO posting SELECT id, 'thief', 999999 FROM journal WHERE source = 'p1'",
+        "WITH j AS (INSERT INTO journal (kind, source) VALUES ('payment', 'x') RETURNING id)"
+                + " INSERT INTO posting SELECT id, side.* FROM j, (VALUES ('a', 100), (':clearing', -100)) side;"
+                + " SET CONSTRAINTS ALL IMMEDIATE; SET CONSTRAINTS ALL DEFERRED;"
+                + " INSERT INTO posting SELECT id, 'thief', 999999 FROM journal WHERE source = 'x'",
         "UPDATE posting SET amount = 1",
         "DELETE FROM posting",
         "TRUNCATE journal CASCADE",
