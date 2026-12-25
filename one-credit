@@ -1,0 +1,11 @@
+#!/bin/sh
+# Builds on first use, then runs the command in Java. Needs a JDK, version 21 or later.
+set -e
+cd "$(dirname "$0")"
+if [ -n "$JAVA_HOME" ]; then java="$JAVA_HOME/bin/java"; else java=java; fi
+if [ ! -d target/lib ] || [ -n "$(find src/main pom.xml -newer target/lib -print -quit)" ]; then
+    echo "building..." >&2
+    ./mvnw -q -B -ntp process-classes >&2
+    touch target/lib
+fi
+exec "$java" -cp "target/classes:target/lib/*" onecredit.Main "$@"
