@@ -1,5 +1,6 @@
 package onecredit;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -42,7 +43,8 @@ class DatabaseRulesTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-        "INSERT INTO journal (kind, source) VALUES ('payment', 'p1')",
+        "WITH j AS (INSERT INTO journal (kind, source) VALUES ('payment', 'p1') RETURNING id)"
+                + " INSERT INTO posting SELECT id, side.* FROM j, (VALUES ('shop', 100), (':clearing', -100)) side",
         "INSERT INTO journal (kind, source) VALUES ('payment', 'no postings')",
         "WITH j AS (INSERT INTO journal (kind, source) VALUES ('payment', 'x') RETURNING id)"
                 + " INSERT INTO posting SELECT id, 'shop', 100 FROM j",
@@ -53,6 +55,14 @@ class DatabaseRulesTest {
     })
     void badWritesAreRefused(String sql) {
         assertThrows(SQLException.class, () -> run(sql));
+    }
+
+    @Test
+    void aCompleteNewJournalIsAccepted() {
+        assertDoesNotThrow(() -> run("""
+                WITH j AS (INSERT INTO journal (kind, source) VALUES ('payment', 'p2') RETURNING id)
+                INSERT INTO posting SELECT id, side.* FROM j, (VALUES ('a', 100), (':clearing', -100)) side
+                """, "INSERT INTO payment VALUES ('p2', 'a', 100)", "INSERT INTO account VALUES ('a', 100)"));
     }
 
     @Test

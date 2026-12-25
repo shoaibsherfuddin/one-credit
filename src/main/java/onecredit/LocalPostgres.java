@@ -37,8 +37,8 @@ final class LocalPostgres implements AutoCloseable {
             throws IOException {
         Path folder = data.toAbsolutePath();
         Files.createDirectories(folder);
-        // The library is made for quick tests and does not wait for the disk by default. A ledger
-        // has to, so these are switched back on. DatabaseRulesTest asks the server to confirm.
+        // The library is made for quick tests and can lose commits by default. A ledger must not,
+        // so these are switched back on. DatabaseRulesTest asks the server to confirm.
         var builder = EmbeddedPostgres.builder()
                 .setDataDirectory(folder)
                 .setCleanDataDirectory(deleteAfterwards)
