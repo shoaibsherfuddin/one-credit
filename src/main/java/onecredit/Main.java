@@ -1,8 +1,8 @@
 package onecredit;
 
+import java.io.PrintStream;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -13,34 +13,40 @@ final class Main {
 
               crash [--at before-commit|after-commit]   kill the service mid-delivery and recover
               serve [--port 8903] [--database-url URL]  run the service, by default on a local PostgreSQL
-              experiment [--payments 20000]             compare with a check-then-act handler
+              experiment [--payments 10000]             compare with a check-then-act handler
+                         [--wal-sync METHOD]    how PostgreSQL flushes its log, see docs/experiment.md
             """;
+
+    private static final List<String> SYNC_METHODS =
+            List.of("open_datasync", "fdatasync", "fsync", "fsync_writethrough", "open_sync");
 
     private Main() {}
 
     public static void main(String[] args) {
-        int status;
-        try {
-            status = run(args);
-        } catch (IllegalArgumentException e) {
-            System.err.println("error: " + e.getMessage() + "\n\n" + USAGE);
-            status = 2;
-        } catch (Exception e) {
-            System.err.println("error: " + e.getMessage());
-            status = 1;
-        }
-        System.exit(status);
+        System.exit(execute(args, System.out, System.err));
     }
 
-    private static int run(String[] args) throws Exception {
+    static int execute(String[] args, PrintStream out, PrintStream err) {
+        try {
+            return run(args, out);
+        } catch (IllegalArgumentException e) {
+            err.println("error: " + e.getMessage() + "\n\n" + USAGE);
+            return 2;
+        } catch (Exception e) {
+            err.println("error: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    private static int run(String[] args, PrintStream out) throws Exception {
         if (args.length == 0) throw new IllegalArgumentException("choose a command");
         List<String> rest = List.of(args).subList(1, args.length);
         return switch (args[0]) {
-            case "crash" -> crash(options(rest, Set.of("at")));
-            case "serve" -> serve(options(rest, Set.of("port", "database-url", "crash")));
-            case "experiment" -> experiment(options(rest, Set.of("payments")));
+            case "crash" -> crash(options(rest, Set.of("at")), out);
+            case "serve" -> serve(options(rest, Set.of("port", "database-url", "crash")), out);
+            case "experiment" -> experiment(options(rest, Set.of("payments", "wal-sync")), out);
             case "help", "--help", "-h" -> {
-                System.out.print(USAGE);
+                out.print(USAGE);
                 yield 0;
             }
             default -> throw new IllegalArgumentException("unknown command: " + args[0]);
@@ -78,23 +84,28 @@ final class Main {
         };
     }
 
-    private static int crash(Map<String, String> options) throws Exception {
+    private static int crash(Map<String, String> options, PrintStream out) throws Exception {
         Faults.Point at = point(options.getOrDefault("at", "after-commit"));
-        try (LocalPostgres server = LocalPostgres.temporary()) {
-            CrashDemo.Report r = CrashDemo.run(server.createDatabase("ledger"), at, System.out);
-            System.out.printf(Locale.ROOT, "%nCredited %s.%n", r.finalBalance() == 1250 ? "once" : "WRONGLY");
+        try (LocalPostgres server = LocalPostgres.temporary(Map.of())) {
+            CrashDemo.Report r = CrashDemo.run(server.createDatabase("ledger"), at, out);
+            out.printf("%nCredited %s.%n", r.finalBalance() == 1250 ? "once" : "WRONGLY");
             return r.finalBalance() == 1250 ? 0 : 1;
         }
     }
 
-    private static int experiment(Map<String, String> options) throws Exception {
-        int payments = number(options, "payments", 20_000, 100, 1_000_000);
-        try (LocalPostgres server = LocalPostgres.temporary()) {
-            return Experiment.run(server, payments, System.out) ? 0 : 1;
+    private static int experiment(Map<String, String> options, PrintStream out) throws Exception {
+        int payments = number(options, "payments", 10_000, 100, 1_000_000);
+        String sync = options.get("wal-sync");
+        if (sync != null && !SYNC_METHODS.contains(sync)) {
+            throw new IllegalArgumentException("--wal-sync must be one of " + String.join(", ", SYNC_METHODS));
+        }
+        Map<String, String> settings = sync == null ? Map.of() : Map.of("wal_sync_method", sync);
+        try (LocalPostgres server = LocalPostgres.temporary(settings)) {
+            return Experiment.run(server, payments, out) ? 0 : 1;
         }
     }
 
-    private static int serve(Map<String, String> options) throws Exception {
+    private static int serve(Map<String, String> options, PrintStream out) throws Exception {
         int port = number(options, "port", 8903, 0, 65535);
         Faults faults = Faults.NONE;
         if (options.containsKey("crash")) {
@@ -106,7 +117,7 @@ final class Main {
         try (LocalPostgres server = url == null ? LocalPostgres.start(LocalPostgres.HOME.resolve("ledger")) : null;
                 Database db = Database.open(url == null ? server.createDatabase("ledger") : url, 16);
                 Service service = Service.start(db, new PostgresLedger(db, faults), faults, port)) {
-            System.out.println("one-credit is listening on " + service.uri());
+            out.println("one-credit is listening on " + service.uri());
             Thread.currentThread().join();
         }
         return 0;

@@ -8,6 +8,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
+import java.util.Map;
 
 /** A real PostgreSQL server, run from a folder in this project and reachable from this machine only. */
 final class LocalPostgres implements AutoCloseable {
@@ -23,30 +24,31 @@ final class LocalPostgres implements AutoCloseable {
 
     /** Starts on the given data folder and leaves the data there afterwards. */
     static LocalPostgres start(Path data) throws IOException {
-        return start(data, false);
+        return start(data, false, Map.of());
     }
 
     /** Starts on an empty folder that is deleted on close. */
-    static LocalPostgres temporary() throws IOException {
+    static LocalPostgres temporary(Map<String, String> settings) throws IOException {
         Files.createDirectories(HOME);
-        return start(Files.createTempDirectory(HOME, "tmp-"), true);
+        return start(Files.createTempDirectory(HOME, "tmp-"), true, settings);
     }
 
-    private static LocalPostgres start(Path data, boolean deleteAfterwards) throws IOException {
+    private static LocalPostgres start(Path data, boolean deleteAfterwards, Map<String, String> settings)
+            throws IOException {
         Path folder = data.toAbsolutePath();
         Files.createDirectories(folder);
         // The library is made for quick tests and does not wait for the disk by default. A ledger
         // has to, so these are switched back on. DatabaseRulesTest asks the server to confirm.
-        EmbeddedPostgres server = EmbeddedPostgres.builder()
+        var builder = EmbeddedPostgres.builder()
                 .setDataDirectory(folder)
                 .setCleanDataDirectory(deleteAfterwards)
                 .setOverrideWorkingDirectory(HOME.resolve("postgres").toAbsolutePath().toFile())
                 .setServerConfig("fsync", "on")
                 .setServerConfig("synchronous_commit", "on")
                 .setServerConfig("full_page_writes", "on")
-                .setServerConfig("listen_addresses", "127.0.0.1")
-                .start();
-        return new LocalPostgres(server, folder);
+                .setServerConfig("listen_addresses", "127.0.0.1");
+        settings.forEach(builder::setServerConfig);
+        return new LocalPostgres(builder.start(), folder);
     }
 
     /** Creates the database if it does not exist yet and returns its address. */
